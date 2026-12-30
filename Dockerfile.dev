@@ -1,0 +1,23 @@
+FROM node:24-slim
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY build pokemon-showdown tsconfig.json ./
+COPY config ./config
+COPY data ./data
+COPY lib ./lib
+COPY server ./server
+COPY sim ./sim
+COPY tools ./tools
+COPY translations ./translations
+COPY logs ./logs
+COPY databases ./databases
+
+RUN mkdir -p server/chat-plugins/private && node build
+
+EXPOSE 8000
+
+CMD ["node", "-e", "const { spawn, execSync } = require('child_process'); const fs = require('fs'); let child = null; let rebuilding = false; function start() { if (rebuilding) return; rebuilding = true; try { console.log('[showdown-dev] Building...'); execSync('node build', { stdio: 'inherit' }); } catch (e) { console.error('[showdown-dev] Build failed:', e.message); rebuilding = false; return; } if (child) { child.kill('SIGTERM'); child = null; } console.log('[showdown-dev] Starting Pokemon Showdown on port 8000...'); child = spawn('node', ['pokemon-showdown', 'start', '--skip-build', '8000'], { stdio: 'inherit' }); rebuilding = false; } start(); for (const dir of ['./config', './server/chat-plugins/private']) { if (fs.existsSync(dir)) { let timer = null; fs.watch(dir, { recursive: true }, (_, filename) => { if (!filename || (!filename.endsWith('.ts') && !filename.endsWith('.js'))) return; clearTimeout(timer); timer = setTimeout(() => { console.log('[showdown-dev] Detected code change in', filename); start(); }, 400); }); } } process.on('SIGTERM', () => { if (child) child.kill('SIGTERM'); process.exit(0); });"]
