@@ -174,11 +174,19 @@ export const commands: Chat.ChatCommands = {
 			user.forceRename(`${cleanName || 'Player'}${suffix}`, false);
 		}
 
-		// Clean up expired pending lobbies (> 5 minutes old)
+		const isUserLive = (u?: User | null): boolean =>
+			Boolean(u && u.connected && u.connections && u.connections.length > 0);
+
+		// Clean up expired or dead pending lobbies (> 5 minutes old or both users disconnected)
 		const now = Date.now();
 		for (const [k, v] of pendingPvpBattles.entries()) {
-			if (now - v.createdAt > 5 * 60 * 1000) {
+			const p1Alive = isUserLive(v.p1?.user);
+			const p2Alive = isUserLive(v.p2?.user);
+			if (now - v.createdAt > 5 * 60 * 1000 || (!p1Alive && !p2Alive)) {
 				pendingPvpBattles.delete(k);
+			} else {
+				if (v.p1 && !p1Alive) delete v.p1;
+				if (v.p2 && !p2Alive) delete v.p2;
 			}
 		}
 
@@ -194,7 +202,9 @@ export const commands: Chat.ChatCommands = {
 
 		entry[side] = { user, team, name: String(payload.playerName || user.name) };
 
-		if (!entry.p1 || !entry.p2) {
+		if (!isUserLive(entry.p1?.user) || !isUserLive(entry.p2?.user)) {
+			if (entry.p1 && !isUserLive(entry.p1.user)) delete entry.p1;
+			if (entry.p2 && !isUserLive(entry.p2.user)) delete entry.p2;
 			user.send(`|blindpvpwait|${token}`);
 			return;
 		}
@@ -221,20 +231,20 @@ export const commands: Chat.ChatCommands = {
 			return;
 		}
 
+		const battle = battleRoom.battle;
+		const turnSec = entry.timerSeconds > 0 ? entry.timerSeconds : 60;
+		const totalSec = Math.max(120, turnSec * 3);
+		battle.timer.settings.starting = totalSec;
+		battle.timer.settings.grace = 0;
+		battle.timer.settings.maxPerTurn = turnSec;
+		battle.timer.settings.maxFirstTurn = turnSec;
+		battle.timer.settings.addPerTurn = Math.min(20, Math.max(10, Math.round(turnSec / 2)));
+		battle.timer.settings.timeoutAutoChoose = true;
+		for (const pl of battle.players) {
+			pl.secondsLeft = totalSec;
+			pl.turnSecondsLeft = turnSec;
+		}
 		if (entry.timerSeconds > 0) {
-			const battle = battleRoom.battle;
-			const turnSec = entry.timerSeconds;
-			const totalSec = Math.max(90, turnSec * 3);
-			battle.timer.settings.starting = totalSec;
-			battle.timer.settings.grace = 0;
-			battle.timer.settings.maxPerTurn = turnSec;
-			battle.timer.settings.maxFirstTurn = turnSec;
-			battle.timer.settings.addPerTurn = Math.min(20, Math.max(5, Math.round(turnSec / 2)));
-			battle.timer.settings.timeoutAutoChoose = true;
-			for (const pl of battle.players) {
-				pl.secondsLeft = totalSec;
-				pl.turnSecondsLeft = turnSec;
-			}
 			battle.timer.start();
 		}
 
