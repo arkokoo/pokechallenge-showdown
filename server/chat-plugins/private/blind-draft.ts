@@ -79,33 +79,74 @@ function pickBotChoice(request: any): string | null {
 	}
 
 	if (Array.isArray(request.active) && request.active.length > 0) {
-		const active = request.active[0];
-		const moves: any[] = active.moves || [];
-		const usable = moves
-			.map((m, idx) => ({ m, slot: idx + 1 }))
-			.filter(({ m }) => !m.disabled && (m.pp === undefined || m.pp > 0));
+		const isDoubles = request.active.length > 1;
+		const sidePokemon: any[] = request.side?.pokemon || [];
+		const aliveActiveCount = sidePokemon.filter(
+			(p: any) => p.active && !String(p.condition).endsWith(' fnt')
+		).length;
+		let usedGimmick = false;
 
-		if (usable.length === 0) {
-			return 'move 1';
-		}
+		const choices = (request.active as any[]).map((active, slotIdx) => {
+			const mon = sidePokemon[slotIdx];
+			if (!active || (mon && String(mon.condition).endsWith(' fnt'))) {
+				return 'pass';
+			}
 
-		// Score moves: prefer damaging moves with some randomness so the AI feels lively
-		const scored = usable.map(({ m, slot }) => {
-			const dexMove = Dex.moves.get(m.id || m.move);
-			const bp = dexMove?.basePower || 0;
-			const score = (bp > 0 ? bp : 35) + Math.random() * 45;
-			return { slot, score };
+			const moves: any[] = active.moves || [];
+			let usable = moves
+				.map((m, idx) => ({ m, slot: idx + 1 }))
+				.filter(({ m }) => !m.disabled && (m.pp === undefined || m.pp > 0));
+
+			if (isDoubles && aliveActiveCount < 2) {
+				const filtered = usable.filter(({ m }) => {
+					const dexMove = Dex.moves.get(m.id || m.move);
+					const tgt = m.target || dexMove?.target || 'normal';
+					return tgt !== 'adjacentAlly';
+				});
+				if (filtered.length > 0) usable = filtered;
+			}
+
+			if (usable.length === 0) {
+				return 'move 1';
+			}
+
+			// Score moves: prefer damaging moves with some randomness so the AI feels lively
+			const scored = usable.map(({ m, slot }) => {
+				const dexMove = Dex.moves.get(m.id || m.move);
+				const bp = dexMove?.basePower || 0;
+				const score = (bp > 0 ? bp : 35) + Math.random() * 45;
+				return { m, dexMove, slot, score };
+			});
+			scored.sort((a, b) => b.score - a.score);
+
+			const picked = scored[0];
+			let choice = `move ${picked.slot}`;
+
+			if (isDoubles) {
+				const target = picked.m.target || picked.dexMove?.target || 'normal';
+				if (target === 'normal' || target === 'any' || target === 'adjacentFoe') {
+					choice += Math.random() < 0.5 ? ' +1' : ' +2';
+				} else if (target === 'adjacentAlly') {
+					choice += slotIdx === 0 ? ' -2' : ' -1';
+				} else if (target === 'adjacentAllyOrSelf') {
+					choice += ` -${slotIdx + 1}`;
+				}
+			}
+
+			// Bot respects the 1-gimmick-per-battle rule automatically via Showdown's canMegaEvo / canTerastallize
+			if (!usedGimmick) {
+				if (active.canMegaEvo) {
+					choice += ' mega';
+					usedGimmick = true;
+				} else if (active.canTerastallize && Math.random() < 0.35) {
+					choice += ' terastallize';
+					usedGimmick = true;
+				}
+			}
+			return choice;
 		});
-		scored.sort((a, b) => b.score - a.score);
 
-		let choice = `move ${scored[0].slot}`;
-		// Bot respects the 1-gimmick-per-battle rule automatically via Showdown's canMegaEvo / canTerastallize
-		if (active.canMegaEvo) {
-			choice += ' mega';
-		} else if (active.canTerastallize && Math.random() < 0.35) {
-			choice += ' terastallize';
-		}
-		return choice;
+		return choices.join(', ');
 	}
 
 	return 'default';
